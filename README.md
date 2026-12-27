@@ -1,4 +1,4 @@
-# 🦍 Mod Manager for Gorilla Tag (PC VR / Steam)
+# 🦍 Simple Mod Manager for Gorilla Tag (PC VR / Steam)
 
 A lightweight and simple Mod Manager for **Gorilla Tag** on PC VR (Steam), built with Python.
 
