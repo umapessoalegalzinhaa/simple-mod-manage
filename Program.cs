@@ -5,8 +5,11 @@ using System.Drawing;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Net;
 using System.Net.Http;
-using System.Text.Json;
+using System.Runtime.Serialization;
+using System.Runtime.Serialization.Json;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -22,7 +25,10 @@ internal static class Program
     public const string BepInExRepo = "BepInEx/BepInEx";
     public const string UtillaRepo = "legoandmars/Utilla";
 
-    public static string GetLatestReleaseApiUrl(string repo) => "https://api.github.com" + "/repos/" + repo + "/releases/latest";
+    public static string GetLatestReleaseApiUrl(string repo)
+    {
+        return "https://api." + "https://github.com" + repo + "/releases/latest";
+    }
 
     public static readonly string AppDataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), AppName);
     public static readonly string BackupRoot = Path.Combine(AppDataDir, "Backups");
@@ -32,18 +38,44 @@ internal static class Program
     [STAThread]
     static void Main()
     {
+        ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
         Directory.CreateDirectory(AppDataDir);
         Directory.CreateDirectory(BackupRoot);
         Directory.CreateDirectory(LogRoot);
 
-        ApplicationConfiguration.Initialize();
+        Application.EnableVisualStyles();
+        Application.SetCompatibleTextRenderingDefault(false);
         Application.Run(new MainForm());
     }
 }
 
+[DataContract]
+public class GitHubRelease
+{
+    [DataMember(Name = "tag_name")]
+    public string? TagName { get; set; }
+
+    [DataMember(Name = "assets")]
+    public List<GitHubAsset>? Assets { get; set; }
+}
+
+[DataContract]
+public class GitHubAsset
+{
+    [DataMember(Name = "name")]
+    public string? Name { get; set; }
+
+    [DataMember(Name = "browser_download_url")]
+    public string? BrowserDownloadUrl { get; set; }
+}
+
+[DataContract]
 public class AppSettings
 {
+    [DataMember]
     public string? GameDir { get; set; }
+
+    [DataMember]
     public Dictionary<string, string> InstalledVersions { get; set; } = new();
 
     public static AppSettings Load()
@@ -51,7 +83,16 @@ public class AppSettings
         try
         {
             if (File.Exists(Program.SettingsFile))
-                return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(Program.SettingsFile)) ?? new AppSettings();
+            {
+                using var fs = File.OpenRead(Program.SettingsFile);
+                var ser = new DataContractJsonSerializer(typeof(AppSettings));
+                var loaded = ser.ReadObject(fs) as AppSettings;
+                if (loaded != null)
+                {
+                    loaded.InstalledVersions ??= new Dictionary<string, string>();
+                    return loaded;
+                }
+            }
         }
         catch { }
         return new AppSettings();
@@ -59,7 +100,9 @@ public class AppSettings
 
     public void Save()
     {
-        File.WriteAllText(Program.SettingsFile, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
+        using var fs = File.Create(Program.SettingsFile);
+        var ser = new DataContractJsonSerializer(typeof(AppSettings));
+        ser.WriteObject(fs, this);
     }
 }
 
@@ -142,30 +185,64 @@ public static class GameService
         foreach (var dir in Directory.GetDirectories(sourceDir))
             CopyDirectory(dir, Path.Combine(targetDir, Path.GetFileName(dir)));
     }
+    private static void ExtractZipOverwrite(string zipPath, string destDir)
+    {
+        using var archive = ZipFile.OpenRead(zipPath);
+        foreach (var entry in archive.Entries)
+        {
+            var fullDestPath = Path.GetFullPath(Path.Combine(destDir, entry.FullName));
+            if (!fullDestPath.StartsWith(Path.GetFullPath(destDir), StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            if (string.IsNullOrEmpty(entry.Name))
+            {
+                Directory.CreateDirectory(fullDestPath);
+                continue;
+            }
+
+            var parent = Path.GetDirectoryName(fullDestPath);
+            if (!string.IsNullOrEmpty(parent))
+                Directory.CreateDirectory(parent);
+
+            entry.ExtractToFile(fullDestPath, true);
+        }
+    }
+
+    private static async Task<GitHubRelease> FetchLatestReleaseAsync(string repo)
+    {
+        var json = await Http.GetStringAsync(Program.GetLatestReleaseApiUrl(repo));
+        using var ms = new MemoryStream(Encoding.UTF8.GetBytes(json));
+        var ser = new DataContractJsonSerializer(typeof(GitHubRelease));
+        return (ser.ReadObject(ms) as GitHubRelease) ?? throw new Exception("Invalid GitHub API response.");
+    }
+
     public static async Task<string> InstallBepInExAsync(string gameDir, IProgress<int> progress)
     {
-        var json = await Http.GetStringAsync(Program.GetLatestReleaseApiUrl(Program.BepInExRepo));
-        using var doc = JsonDocument.Parse(json);
-        var tag = doc.RootElement.GetProperty("tag_name").GetString() ?? "latest";
+        var release = await FetchLatestReleaseAsync(Program.BepInExRepo);
+        var tag = release.TagName ?? "latest";
 
         string? downloadUrl = null;
-        foreach (var asset in doc.RootElement.GetProperty("assets").EnumerateArray())
+        if (release.Assets != null)
         {
-            var name = asset.GetProperty("name").GetString() ?? "";
-            if (Regex.IsMatch(name, @"bepinex.*x64.*\.zip$", RegexOptions.IgnoreCase))
+            foreach (var asset in release.Assets)
             {
-                downloadUrl = asset.GetProperty("browser_download_url").GetString();
-                break;
+                var name = asset.Name ?? "";
+                if (Regex.IsMatch(name, @"bepinex.*x64.*\.zip$", RegexOptions.IgnoreCase))
+                {
+                    downloadUrl = asset.BrowserDownloadUrl;
+                    break;
+                }
             }
         }
-        if (downloadUrl == null) throw new Exception("Compatible BepInEx x64 release not found.");
+        if (string.IsNullOrEmpty(downloadUrl))
+            throw new Exception("Compatible BepInEx x64 release not found.");
 
         var tempZip = Path.Combine(Path.GetTempPath(), $"bepinex-{Guid.NewGuid()}.zip");
         try
         {
-            await DownloadFileAsync(downloadUrl, tempZip, progress);
+            await DownloadFileAsync(downloadUrl!, tempZip, progress);
             CreateBackup(gameDir, "before-bepinex");
-            ZipFile.ExtractToDirectory(tempZip, gameDir, true);
+            ExtractZipOverwrite(tempZip, gameDir);
         }
         finally
         {
@@ -180,32 +257,35 @@ public static class GameService
         if (!File.Exists(Path.Combine(gameDir, "BepInEx", "core", "BepInEx.dll")))
             throw new Exception("Install BepInEx first.");
 
-        var json = await Http.GetStringAsync(Program.GetLatestReleaseApiUrl(Program.UtillaRepo));
-        using var doc = JsonDocument.Parse(json);
-        var tag = doc.RootElement.GetProperty("tag_name").GetString() ?? "latest";
+        var release = await FetchLatestReleaseAsync(Program.UtillaRepo);
+        var tag = release.TagName ?? "latest";
 
         string? downloadUrl = null;
         string assetName = "";
-        foreach (var asset in doc.RootElement.GetProperty("assets").EnumerateArray())
+        if (release.Assets != null)
         {
-            var name = asset.GetProperty("name").GetString() ?? "";
-            if (name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
+            foreach (var asset in release.Assets)
             {
-                downloadUrl = asset.GetProperty("browser_download_url").GetString();
-                assetName = name;
-                if (name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) break;
+                var name = asset.Name ?? "";
+                if (name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
+                {
+                    downloadUrl = asset.BrowserDownloadUrl;
+                    assetName = name;
+                    if (name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) break;
+                }
             }
         }
-        if (downloadUrl == null) throw new Exception("Utilla release asset not found.");
+        if (string.IsNullOrEmpty(downloadUrl))
+            throw new Exception("Utilla release asset not found.");
 
         var tempFile = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid()}-{assetName}");
         try
         {
-            await DownloadFileAsync(downloadUrl, tempFile, progress);
+            await DownloadFileAsync(downloadUrl!, tempFile, progress);
             CreateBackup(gameDir, "before-utilla");
             if (tempFile.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
             {
-                ZipFile.ExtractToDirectory(tempFile, gameDir, true);
+                ExtractZipOverwrite(tempFile, gameDir);
             }
             else
             {
@@ -227,15 +307,15 @@ public static class GameService
         using var res = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead);
         res.EnsureSuccessStatusCode();
         var total = res.Content.Headers.ContentLength ?? -1L;
-        await using var stream = await res.Content.ReadAsStreamAsync();
-        await using var file = File.Create(dest);
+        using var stream = await res.Content.ReadAsStreamAsync();
+        using var file = File.Create(dest);
 
         var buffer = new byte[81920];
         long readTotal = 0;
         int read;
-        while ((read = await stream.ReadAsync(buffer)) > 0)
+        while ((read = await stream.ReadAsync(buffer, 0, buffer.Length)) > 0)
         {
-            await file.WriteAsync(buffer.AsMemory(0, read));
+            await file.WriteAsync(buffer, 0, read);
             readTotal += read;
             if (total > 0) progress.Report((int)(readTotal * 100 / total));
         }
@@ -512,7 +592,9 @@ public class MainForm : Form
         {
             if (list.SelectedItems.Count == 0) return;
             var path = (string)list.SelectedItems[0].Tag!;
-            var target = path.EndsWith(".disabled", StringComparison.OrdinalIgnoreCase) ? path[..^9] : path + ".disabled";
+            var target = path.EndsWith(".disabled", StringComparison.OrdinalIgnoreCase)
+                ? path.Substring(0, path.Length - 9)
+                : path + ".disabled";
             File.Move(path, target);
             RefreshList();
         }));
@@ -537,7 +619,7 @@ public class MainForm : Form
         }
 
         var bar = new ProgressBar { Location = new Point(25, 175), Size = new Size(760, 24) };
-        var progress = new Progress<int>(v => bar.Value = Math.Clamp(v, 0, 100));
+        var progress = new Progress<int>(v => bar.Value = Math.Min(100, Math.Max(0, v)));
 
         contentPanel.Controls.Add(MakeBtn("Install / Update BepInEx x64", new Point(25, 20), 260, PurpleColor, async (_, _) =>
         {
