@@ -23,7 +23,7 @@ internal static class Program
     public const string AppVersion = "1.0.0";
     public const string GorillaTagAppId = "1533390";
     public const string BepInExRepo = "BepInEx/BepInEx";
-    public const string UtillaRepo = "legoandmars/Utilla";
+   public const string UtillaRepo = "GorillaTagModdingHub/GorillaLibrary";
 
     public static string GetLatestReleaseApiUrl(string repo)
     {
