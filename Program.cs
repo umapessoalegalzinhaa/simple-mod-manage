@@ -27,7 +27,7 @@ internal static class Program
 
     public static string GetLatestReleaseApiUrl(string repo)
     {
-        return "https://api." + "https://github.com" + repo + "/releases/latest";
+        return string.Concat("https://", "api", ".", "github", ".", "com", "/repos/", repo, "/releases/latest");
     }
 
     public static readonly string AppDataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), AppName);
