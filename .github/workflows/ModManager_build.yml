@@ -53,6 +53,7 @@ jobs:
 
           python -m nuitka `
             --standalone `
+            --assume-yes-for-downloads `
             --msvc=latest `
             --windows-console-mode=disable `
             --enable-plugin=tk-inter `
