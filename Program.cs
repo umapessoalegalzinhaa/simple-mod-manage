@@ -22,7 +22,7 @@ internal static class Program
     public const string BepInExRepo = "BepInEx/BepInEx";
     public const string UtillaRepo = "legoandmars/Utilla";
 
-    public static string GetLatestReleaseApiUrl(string repo) => "https://github.com" + "/repos/" + repo + "/releases/latest";
+    public static string GetLatestReleaseApiUrl(string repo) => "https://api.github.com" + "/repos/" + repo + "/releases/latest";
 
     public static readonly string AppDataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), AppName);
     public static readonly string BackupRoot = Path.Combine(AppDataDir, "Backups");
