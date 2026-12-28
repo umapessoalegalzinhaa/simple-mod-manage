@@ -227,7 +227,7 @@ public static class GameService
             foreach (var asset in release.Assets)
             {
                 var name = asset.Name ?? "";
-                if (Regex.IsMatch(name, @"bepinex.*x64.*\.zip$", RegexOptions.IgnoreCase))
+                if (Regex.IsMatch(name, @"bepinex.*win_x64.*\.zip$", RegexOptions.IgnoreCase))
                 {
                     downloadUrl = asset.BrowserDownloadUrl;
                     break;
