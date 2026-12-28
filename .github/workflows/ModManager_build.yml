@@ -1,4 +1,4 @@
-name: Simple Mod Manager - .NET Framework 4.7.2 Build
+name: Simple Mod Manager - .NET 8 Build
 
 on:
   push:
@@ -10,15 +10,26 @@ permissions:
 
 jobs:
   build:
-    name: Build ModManager.exe (.NET 4.7.2)
+    name: Build ModManager.exe (.NET 8)
     runs-on: windows-latest
 
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
 
-      - name: Build single executable
-        run: dotnet build SimpleModManager.csproj -c Release -o dist
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Publish single-file executable
+        run: >-
+          dotnet publish SimpleModManager.csproj
+          -c Release
+          -r win-x64
+          --self-contained false
+          -p:PublishSingleFile=true
+          -o dist
 
       - name: Upload ModManager.exe artifact
         uses: actions/upload-artifact@v4
