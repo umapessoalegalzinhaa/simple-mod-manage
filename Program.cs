@@ -23,7 +23,7 @@ internal static class Program
     public const string AppVersion = "1.0.0";
     public const string GorillaTagAppId = "1533390";
     public const string BepInExRepo = "BepInEx/BepInEx";
-   public const string UtillaRepo = "GorillaTagModdingHub/GorillaLibrary";
+    public const string GorillaLibRepo = "GorillaTagModdingHub/GorillaLibrary";
 
     public static string GetLatestReleaseApiUrl(string repo)
     {
@@ -48,7 +48,6 @@ internal static class Program
         Application.Run(new MainForm());
     }
 }
-
 [DataContract]
 public class GitHubRelease
 {
@@ -105,7 +104,6 @@ public class AppSettings
         ser.WriteObject(fs, this);
     }
 }
-
 public static class GameService
 {
     private static readonly HttpClient Http = new();
@@ -119,7 +117,7 @@ public static class GameService
     public static string? DetectGorillaTag()
     {
         var roots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        string[] regKeys = { @"Software\Valve\Steam", @"SOFTWARE\WOW6432Node\Valve\Steam", @"SOFTWARE\Valve\Steam" };
+        var regKeys = new List<string> { @"Software\Valve\Steam", @"SOFTWARE\WOW6432Node\Valve\Steam", @"SOFTWARE\Valve\Steam" };
 
         foreach (var path in regKeys)
         {
@@ -133,7 +131,7 @@ public static class GameService
             catch { }
         }
 
-        string[] defaults = { @"C:\Program Files (x86)\Steam", @"C:\Program Files\Steam", @"C:\Steam", @"D:\Steam" };
+        var defaults = new List<string> { @"C:\Program Files (x86)\Steam", @"C:\Program Files\Steam", @"C:\Steam", @"D:\Steam" };
         foreach (var d in defaults)
             if (Directory.Exists(d)) roots.Add(Path.GetFullPath(d));
 
@@ -169,7 +167,8 @@ public static class GameService
         if (Directory.Exists(bepinex))
             CopyDirectory(bepinex, Path.Combine(backupDir, "BepInEx"));
 
-        foreach (var file in new[] { "winhttp.dll", "doorstop_config.ini", "BepInEx.cfg" })
+        var filesToBackup = new List<string> { "winhttp.dll", "doorstop_config.ini", "BepInEx.cfg" };
+        foreach (var file in filesToBackup)
         {
             var src = Path.Combine(gameDir, file);
             if (File.Exists(src)) File.Copy(src, Path.Combine(backupDir, file), true);
@@ -235,7 +234,7 @@ public static class GameService
             }
         }
         if (string.IsNullOrEmpty(downloadUrl))
-            throw new Exception("Compatible BepInEx x64 release not found.");
+            throw new Exception("Compatible BepInEx win_x64 release not found.");
 
         var tempZip = Path.Combine(Path.GetTempPath(), $"bepinex-{Guid.NewGuid()}.zip");
         try
@@ -251,52 +250,52 @@ public static class GameService
 
         return tag;
     }
-
-    public static async Task<string> InstallUtillaAsync(string gameDir, IProgress<int> progress)
+    public static async Task<string> InstallGorillaLibraryAsync(string gameDir, IProgress<int> progress)
     {
         if (!File.Exists(Path.Combine(gameDir, "BepInEx", "core", "BepInEx.dll")))
             throw new Exception("Install BepInEx first.");
 
-        var release = await FetchLatestReleaseAsync(Program.UtillaRepo);
+        var release = await FetchLatestReleaseAsync(Program.GorillaLibRepo);
         var tag = release.TagName ?? "latest";
 
-        string? downloadUrl = null;
-        string assetName = "";
+        var assetsToDownload = new List<GitHubAsset>();
         if (release.Assets != null)
         {
-            foreach (var asset in release.Assets)
+            var zipAsset = release.Assets.FirstOrDefault(a => (a.Name ?? "").EndsWith(".zip", StringComparison.OrdinalIgnoreCase));
+            if (zipAsset != null)
             {
-                var name = asset.Name ?? "";
-                if (name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
-                {
-                    downloadUrl = asset.BrowserDownloadUrl;
-                    assetName = name;
-                    if (name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) break;
-                }
-            }
-        }
-        if (string.IsNullOrEmpty(downloadUrl))
-            throw new Exception("Utilla release asset not found.");
-
-        var tempFile = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid()}-{assetName}");
-        try
-        {
-            await DownloadFileAsync(downloadUrl!, tempFile, progress);
-            CreateBackup(gameDir, "before-utilla");
-            if (tempFile.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
-            {
-                ExtractZipOverwrite(tempFile, gameDir);
+                assetsToDownload.Add(zipAsset);
             }
             else
             {
-                var pluginsDir = Path.Combine(gameDir, "BepInEx", "plugins");
-                Directory.CreateDirectory(pluginsDir);
-                File.Copy(tempFile, Path.Combine(pluginsDir, "Utilla.dll"), true);
+                assetsToDownload.AddRange(release.Assets.Where(a => (a.Name ?? "").EndsWith(".dll", StringComparison.OrdinalIgnoreCase)));
             }
         }
-        finally
+
+        if (assetsToDownload.Count == 0)
+            throw new Exception("GorillaLibrary release assets not found.");
+
+        CreateBackup(gameDir, "before-gorillalibrary");
+        var pluginsDir = Path.Combine(gameDir, "BepInEx", "plugins");
+        Directory.CreateDirectory(pluginsDir);
+
+        foreach (var asset in assetsToDownload)
         {
-            if (File.Exists(tempFile)) File.Delete(tempFile);
+            var fileName = asset.Name ?? "plugin.dll";
+            var url = asset.BrowserDownloadUrl ?? "";
+            var tempFile = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid()}-{fileName}");
+            try
+            {
+                await DownloadFileAsync(url, tempFile, progress);
+                if (tempFile.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                    ExtractZipOverwrite(tempFile, gameDir);
+                else
+                    File.Copy(tempFile, Path.Combine(pluginsDir, fileName), true);
+            }
+            finally
+            {
+                if (File.Exists(tempFile)) File.Delete(tempFile);
+            }
         }
 
         return tag;
@@ -322,7 +321,6 @@ public static class GameService
         progress.Report(100);
     }
 }
-
 public class MainForm : Form
 {
     private readonly Color BgColor = Color.FromArgb(17, 19, 27);
@@ -384,7 +382,7 @@ public class MainForm : Form
         };
         sidebar.Controls.Add(brand);
 
-        var items = new[]
+        var items = new List<(string key, string label)>
         {
             ("home", "⌂  Home"),
             ("mods", "▦  Mods"),
@@ -474,7 +472,7 @@ public class MainForm : Form
                 break;
             case "installer":
                 titleLabel.Text = "Installer";
-                subtitleLabel.Text = "Install BepInEx & Utilla from official GitHub releases";
+                subtitleLabel.Text = "Install BepInEx & GorillaLibrary from official GitHub releases";
                 RenderInstaller();
                 break;
             case "play":
@@ -554,7 +552,8 @@ public class MainForm : Form
             {
                 var name = Path.GetFileName(f);
                 bool disabled = name.EndsWith(".disabled", StringComparison.OrdinalIgnoreCase);
-                var item = new ListViewItem(new[] { name, disabled ? "Disabled" : "Enabled" }) { Tag = f };
+                var item = new ListViewItem(name) { Tag = f };
+                item.SubItems.Add(disabled ? "Disabled" : "Enabled");
                 list.Items.Add(item);
             }
         }
@@ -567,7 +566,7 @@ public class MainForm : Form
         };
         list.DragDrop += (_, e) =>
         {
-            if (e.Data?.GetData(DataFormats.FileDrop) is string[] files)
+            if (e.Data?.GetData(DataFormats.FileDrop) is IEnumerable<string> files)
             {
                 foreach (var f in files.Where(x => x.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)))
                     File.Copy(f, Path.Combine(pluginsDir, Path.GetFileName(f)), true);
@@ -638,16 +637,16 @@ public class MainForm : Form
             }
         }));
 
-        contentPanel.Controls.Add(MakeBtn("Install / Update Utilla", new Point(25, 75), 260, PurpleColor, async (_, _) =>
+        contentPanel.Controls.Add(MakeBtn("Install / Update GorillaLibrary", new Point(25, 75), 260, PurpleColor, async (_, _) =>
         {
             try
             {
-                statusLabel.Text = "Downloading Utilla...";
-                var ver = await GameService.InstallUtillaAsync(gameDir, progress);
-                settings.InstalledVersions["Utilla"] = ver;
+                statusLabel.Text = "Downloading GorillaLibrary...";
+                var ver = await GameService.InstallGorillaLibraryAsync(gameDir, progress);
+                settings.InstalledVersions["GorillaLibrary"] = ver;
                 settings.Save();
-                statusLabel.Text = $"Utilla {ver} installed!";
-                MessageBox.Show($"Utilla ({ver}) installed successfully!");
+                statusLabel.Text = $"GorillaLibrary {ver} installed!";
+                MessageBox.Show($"GorillaLibrary ({ver}) installed successfully!");
             }
             catch (Exception ex)
             {
