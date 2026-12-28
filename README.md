@@ -2,9 +2,7 @@
 
 A fast, lightweight, and **100% open-source** Mod Manager for **Gorilla Tag** on Steam PCVR, built natively in **C# (.NET Windows Forms)**.
 
-[![Latest Release](https://shields.io)](https://github.com)
-[![Language](https://shields.io)](https://github.com)
-[![Triage Score](https://shields.io)](https://tria.ge)
+[![Latest Release](https://shields.io)](https://github.com/umapessoalegalzinhaa/simple-mod-manage/releases)
 
 ---
 
