@@ -44,7 +44,7 @@ jobs:
           }
           python -m py_compile modmanager.py
 
-      - name: Build standalone application with Nuitka
+      - name: Build single-file executable with Nuitka
         shell: pwsh
         run: |
           if (Test-Path "build") {
@@ -52,7 +52,7 @@ jobs:
           }
 
           python -m nuitka `
-            --standalone `
+            --onefile `
             --assume-yes-for-downloads `
             --msvc=latest `
             --windows-console-mode=disable `
@@ -70,34 +70,14 @@ jobs:
               throw "Nuitka compilation failed."
           }
 
-      - name: Package standalone application
-        shell: pwsh
-        run: |
-          $dist = Get-ChildItem -Path "build" -Directory -Filter "*.dist" | Select-Object -First 1
-          if (-not $dist) {
-              throw "Nuitka standalone directory was not generated."
+          if (-not (Test-Path "build/ModManager.exe")) {
+              throw "Compiled ModManager.exe was not found."
           }
 
-          $archive = Join-Path $PWD "SimpleModManager-Windows-x64.zip"
-          if (Test-Path $archive) {
-              Remove-Item $archive -Force
-          }
-
-          Compress-Archive `
-            -Path (Join-Path $dist.FullName "*") `
-            -DestinationPath $archive `
-            -CompressionLevel Optimal
-
-          if (-not (Test-Path $archive)) {
-              throw "ZIP archive generation failed."
-          }
-
-          Write-Host "Build package successfully created: $archive"
-
-      - name: Upload Windows x64 build artifact
+      - name: Upload Windows x64 executable artifact
         uses: actions/upload-artifact@v4
         with:
-          name: SimpleModManager-Windows-x64
-          path: SimpleModManager-Windows-x64.zip
+          name: ModManager-Windows-x64
+          path: build/ModManager.exe
           if-no-files-found: error
           retention-days: 30
