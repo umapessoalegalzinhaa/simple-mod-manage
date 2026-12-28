@@ -1,64 +1,102 @@
-name: Build ModManager (Windows x64)
+name: Simple Mod Manager - Windows Build
 
 on:
   push:
-    branches: [main, master]
+    branches:
+      - main
+      - master
+  pull_request:
+    branches:
+      - main
+      - master
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  build-windows:
-    name: Build ModManager.exe
+  build:
+    name: Build Simple Mod Manager (Windows x64)
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
 
     steps:
-      - name: Checkout source
+      - name: Checkout source code
         uses: actions/checkout@v4
 
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
-          architecture: 'x64'
+          python-version: "3.12"
+          architecture: "x64"
 
       - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install pyinstaller tkinterdnd2
-
-      - name: Check Python syntax
-        run: python -m py_compile modmanager.py
-
-      - name: Build standalone executable
-        run: >-
-          python -m PyInstaller
-          --noconfirm
-          --clean
-          --onefile
-          --windowed
-          --name ModManager
-          --collect-all tkinterdnd2
-          --distpath dist
-          --workpath build
-          modmanager.py
-
-      - name: Verify executable exists
         shell: pwsh
         run: |
-          $exe = "dist/ModManager.exe"
-          if (!(Test-Path $exe)) {
-            throw "Build failed: dist/ModManager.exe was not created."
-          }
-          $file = Get-Item $exe
-          Write-Host "Verified $($file.FullName) ($($file.Length) bytes)"
+          python -m pip install --upgrade pip
+          python -m pip install nuitka ordered-set zstandard tkinterdnd2
 
-      - name: Upload executable artifact
+      - name: Validate Python source
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "modmanager.py")) {
+              throw "modmanager.py was not found in the repository root."
+          }
+          python -m py_compile modmanager.py
+
+      - name: Build standalone application with Nuitka
+        shell: pwsh
+        run: |
+          if (Test-Path "build") {
+              Remove-Item "build" -Recurse -Force
+          }
+
+          python -m nuitka `
+            --standalone `
+            --msvc=latest `
+            --windows-console-mode=disable `
+            --enable-plugin=tk-inter `
+            --include-package=tkinterdnd2 `
+            --windows-product-name="Simple Mod Manager" `
+            --windows-file-description="Gorilla Tag Mod Manager" `
+            --windows-file-version=1.0.0.0 `
+            --windows-product-version=1.0.0.0 `
+            --output-dir=build `
+            --output-filename=ModManager.exe `
+            modmanager.py
+
+          if ($LASTEXITCODE -ne 0) {
+              throw "Nuitka compilation failed."
+          }
+
+      - name: Package standalone application
+        shell: pwsh
+        run: |
+          $dist = Get-ChildItem -Path "build" -Directory -Filter "*.dist" | Select-Object -First 1
+          if (-not $dist) {
+              throw "Nuitka standalone directory was not generated."
+          }
+
+          $archive = Join-Path $PWD "SimpleModManager-Windows-x64.zip"
+          if (Test-Path $archive) {
+              Remove-Item $archive -Force
+          }
+
+          Compress-Archive `
+            -Path (Join-Path $dist.FullName "*") `
+            -DestinationPath $archive `
+            -CompressionLevel Optimal
+
+          if (-not (Test-Path $archive)) {
+              throw "ZIP archive generation failed."
+          }
+
+          Write-Host "Build package successfully created: $archive"
+
+      - name: Upload Windows x64 build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ModManager-Windows-x64
-          path: dist/ModManager.exe
+          name: SimpleModManager-Windows-x64
+          path: SimpleModManager-Windows-x64.zip
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 30
